@@ -303,3 +303,20 @@ export function formatNGN(amount: number | null): string {
   if (amount === null || !Number.isFinite(amount)) return 'Not entered';
   return `₦${amount.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
 }
+
+export type OperatorRole = 'hr' | 'manager' | 'it' | 'admin' | 'finance' | 'handover';
+
+export function canSignClearance(role: OperatorRole, key: ClearanceKey): boolean {
+  return role === 'hr' || role === key;
+}
+
+export function clearanceGuard(employee: Employee, key: ClearanceKey): string | null {
+  if (getStatus(employee) === 'Closed') return 'Closed records are locked. Reopen the record first.';
+  if (!employee.clearances[key] && key === 'it' && !accessComplete(employee)) {
+    return 'Complete every access revocation item before IT sign-off.';
+  }
+  if (!employee.clearances[key] && key === 'admin' && !assetsComplete(employee)) {
+    return 'Confirm every asset return before Admin sign-off.';
+  }
+  return null;
+}

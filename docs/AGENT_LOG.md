@@ -110,3 +110,14 @@ Agent 7, Backend QA, session 1ac871ca-3876-4a2f-9605-f9df7a1c35e6: owned tests/c
 Agent 8, Backend Docs, session eefa6fce-5dc2-4ace-badc-7a4471ab8a8a: owned README.md and docs/AGENT_MAP.md, documented the RLS model with honest limits and no unverified live claim.
 
 Backend built: exitdesk_employees and exitdesk_audit_events, RLS enabled on both, 4 owner policies on employees, select and insert only on audit, anonymous access denied, closed-record database trigger, sign-in only cloud workspace, demo workspace signed out, Supabase lazy-loaded so first paint stays fast. Verified live: demo account seeded 5 employees and 5 audit events, owner select 5, anonymous denied, audit update and delete 0 rows, closed update rejected by trigger. Demo credentials are kept out of the repository and submission.
+
+
+## Wave 4, production layer
+
+User direction at 12:26 WAT: do not treat this as just an assessment, work like already hired at a real company.
+
+Agent 9, Production Security Review, session 7e573a01-e7e3-4740-bf71-afcf2e1be242: owned docs/PRODUCTION_SECURITY.md. Top must-fix items were workspace membership, role escalation, database sign-off guards, final pay visibility by role, and server-generated durable audit.
+
+Agent 10, Production QA, session c4ef6aa7-06d4-490a-9646-b37827f8e9ec: owned tests/roles.test.ts, 80 tests, full suite 197 of 197 passed.
+
+Orchestrator implemented profiles, workspaces, workspace members, notification outbox, workspace-scoped RLS, role-enforced sign-off in UI and database, clearance dependency guards, separate final pay table readable only by HR and Finance, profile role lock trigger, audit through security-definer RPC with direct insert revoked, audit surviving employee deletion, and GitHub Actions CI. Verified live with direct API calls: role escalation rejected, forged audit insert denied, audit RPC succeeded, anonymous pay and outbox denied, IT sign-off without complete access rejected.

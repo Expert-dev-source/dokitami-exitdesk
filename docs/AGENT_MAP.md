@@ -103,3 +103,10 @@ Wave 3 returns:
 - Agent 7, Backend QA: 22 cloud mapping tests. Full suite 117 of 117 passed. Flagged audit timestamp backdating, actor spoofing, audit ownership and JSON shape risks. Orchestrator hardened the database: server-stamped audit timestamps and actor email, audit insert policy requiring an owned employee, and JSON shape check constraints.
 - Agent 8, Backend Docs: README and agent map backend sections with honest limits, no live claim before verification.
 - Orchestrator verification: migration applied to the user-approved portfolio Supabase project. RLS enabled on both tables, 4 employee policies and 2 audit policies. Demo cloud account seeded with 5 employees and 5 audit events. Owner select returned 5, anonymous select was denied, audit update and delete affected 0 rows, and updating a Closed record was rejected by the database trigger.
+
+
+Wave 4, production layer after user direction to work like a real company employee:
+
+- Agent 9, Production Security Review: docs/PRODUCTION_SECURITY.md threat model and must-fix list. Orchestrator implemented workspace membership, role lock, separate final pay RLS table, server-generated audit and database clearance guards in response.
+- Agent 10, Production QA: 80 role matrix and clearance guard tests. Full suite 197 of 197 passed.
+- Orchestrator verification: profile role escalation rejected, direct audit insert denied, audit RPC succeeded, HR final pay select returned 5, anonymous final pay denied, IT clearance without complete access rejected by database, outbox insert and select worked, anonymous outbox denied. RLS enabled on profiles, workspaces, members, employees, audit, final pay and outbox.

@@ -8,6 +8,8 @@ import {
   assetsComplete,
   bottleneck,
   canClose,
+  canSignClearance,
+  clearanceGuard,
   clearedCount,
   dashboardTotals,
   departmentRisk,
@@ -26,6 +28,7 @@ import {
   type ClearanceKey,
   type Employee,
   type ExitStatus,
+  type OperatorRole,
 } from './domain';
 import { CSV_TEMPLATE, parseEmployeeCsv, toCsv } from './csv';
 import { auditToRow, employeeToRow, rowToAudit, rowToEmployee, type EmployeeRow } from './cloud';
@@ -180,6 +183,9 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState('Demo workspace');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [operatorRole, setOperatorRole] = useState<OperatorRole>('hr');
+  const [outbox, setOutbox] = useState<{ id: string; subject: string; body: string; status: string }[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
 
   useEffect(() => {
@@ -216,6 +222,13 @@ export default function App() {
       const client = supabase();
       if (!client) return;
       setSyncStatus('Loading cloud workspace');
+      const { data: profile } = await client
+        .from('exitdesk_profiles')
+        .select('role,display_name')
+        .eq('user_id', cloudUser.id)
+        .maybeSingle();
+      if (profile?.role) setOperatorRole(profile.role as OperatorRole);
+      if (profile?.display_name) setOperator(profile.display_name);
       const { data: rows, error } = await client
         .from('exitdesk_employees')
         .select('*')
@@ -229,12 +242,33 @@ export default function App() {
         setSyncStatus('Cloud workspace ready, seeding demo records');
         return;
       }
+      const { data: memberships } = await client
+        .from('exitdesk_workspace_members')
+        .select('workspace_id,role')
+        .eq('user_id', cloudUser.id)
+        .limit(1);
+      if (memberships?.[0]) {
+        setWorkspaceId(memberships[0].workspace_id);
+        if (memberships[0].role) setOperatorRole(memberships[0].role as OperatorRole);
+      }
+      const { data: payRows } = await client.from('exitdesk_final_pay').select('*');
       const { data: auditRows } = await client
         .from('exitdesk_audit_events')
         .select('*')
         .order('created_at', { ascending: false });
       const loaded = (rows as EmployeeRow[]).map((row) => {
         const employee = normalise(rowToEmployee(row));
+        const pay = (payRows ?? []).find(
+          (payRow: { employee_id: string }) => payRow.employee_id === row.id,
+        ) as
+          | { gross_pay: number | null; deductions: number | null; final_pay: number | null; pay_date: string | null }
+          | undefined;
+        if (pay) {
+          employee.grossPay = pay.gross_pay === null ? null : Number(pay.gross_pay);
+          employee.deductions = pay.deductions === null ? null : Number(pay.deductions);
+          employee.finalPay = pay.final_pay === null ? null : Number(pay.final_pay);
+          employee.payDate = pay.pay_date ?? '';
+        }
         employee.audit = (auditRows ?? [])
           .filter((event: { employee_id: string }) => event.employee_id === row.id)
           .map(rowToAudit);
@@ -254,32 +288,92 @@ export default function App() {
         const client = supabase();
         if (!client) return;
         setSyncStatus('Syncing to cloud');
-        const { error } = await client
-          .from('exitdesk_employees')
-          .upsert(employees.map((employee) => employeeToRow(employee, cloudUser.id)), {
-            onConflict: 'id,owner_id',
-          });
+        const { error } = await client.from('exitdesk_employees').upsert(
+          employees.map((employee) => ({
+            ...employeeToRow(employee, cloudUser.id),
+            workspace_id: workspaceId,
+            gross_pay: null,
+            deductions: null,
+            final_pay: null,
+            pay_date: null,
+          })),
+          { onConflict: 'id,owner_id' },
+        );
         if (error) {
           setSyncStatus(`Cloud sync failed: ${error.message}`);
           return;
         }
-        const auditRows = employees.flatMap((employee) =>
-          (employee.audit ?? []).map((event) => auditToRow(event, employee.id, cloudUser.id)),
-        );
-        if (auditRows.length > 0) {
-          const { error: auditError } = await client
-            .from('exitdesk_audit_events')
-            .upsert(auditRows, { onConflict: 'id,owner_id', ignoreDuplicates: true });
-          if (auditError) {
-            setSyncStatus(`Audit sync failed: ${auditError.message}`);
+        if (operatorRole === 'hr' || operatorRole === 'finance') {
+          const { error: payError } = await client.from('exitdesk_final_pay').upsert(
+            employees.map((employee) => ({
+              employee_id: employee.id,
+              owner_id: cloudUser.id,
+              workspace_id: workspaceId,
+              gross_pay: employee.grossPay ?? null,
+              deductions: employee.deductions ?? null,
+              final_pay: employee.finalPay,
+              pay_date: employee.payDate || null,
+            })),
+            { onConflict: 'employee_id,owner_id' },
+          );
+          if (payError) {
+            setSyncStatus(`Final pay sync failed: ${payError.message}`);
             return;
+          }
+        }
+        for (const employee of employees) {
+          for (const event of employee.audit ?? []) {
+            const row = auditToRow(event, employee.id, cloudUser.id);
+            const { error: auditError } = await client.rpc('exitdesk_log_audit', {
+              p_id: row.id,
+              p_employee_id: row.employee_id,
+              p_actor: row.actor,
+              p_action: row.action,
+              p_workspace_id: workspaceId,
+            });
+            if (auditError) {
+              setSyncStatus(`Audit sync failed: ${auditError.message}`);
+              return;
+            }
           }
         }
         setSyncStatus('Cloud saved');
       })();
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [employees, cloudUser, cloudReady]);
+  }, [employees, cloudUser, cloudReady, workspaceId, operatorRole]);
+
+  async function generateReminders() {
+    const queued = actions.slice(0, 8).map((action) => ({
+      id: `reminder-${action.id}-${Date.now()}`,
+      subject: action.title,
+      body: `${action.detail} Owner: ${action.owner}. Please sign off in ExitDesk or tell HR what is blocking it today.`,
+      status: 'queued',
+      employeeId: action.employeeId,
+      recipientRole: action.owner,
+    }));
+    setOutbox((prev) => [...queued, ...prev]);
+    if (cloudUser) {
+      const { supabase } = await import('./supabaseClient');
+      const client = supabase();
+      if (client) {
+        await client.from('exitdesk_notification_outbox').insert(
+          queued.map((item) => ({
+            id: item.id,
+            owner_id: cloudUser.id,
+            workspace_id: workspaceId,
+            employee_id: item.employeeId,
+            channel: 'email',
+            recipient_role: item.recipientRole,
+            subject: item.subject,
+            body: item.body,
+            status: 'queued',
+          })),
+        );
+      }
+    }
+    setNotice(`${queued.length} reminder${queued.length === 1 ? '' : 's'} queued in the notification outbox.`);
+  }
 
   async function signIn(event: React.FormEvent) {
     event.preventDefault();
@@ -453,6 +547,15 @@ export default function App() {
   function toggleClearance(employee: Employee, key: ClearanceKey) {
     if (getStatus(employee) === 'Closed') return;
     const markingDone = !employee.clearances[key];
+    if (!canSignClearance(operatorRole, key)) {
+      setNotice(`Your role is ${operatorRole.toUpperCase()}. Only ${key.toUpperCase()} or HR can sign this clearance.`);
+      return;
+    }
+    const guard = clearanceGuard(employee, key);
+    if (markingDone && guard) {
+      setNotice(`${employee.name}: ${guard}`);
+      return;
+    }
     if (markingDone && key === 'it' && !accessComplete(employee)) {
       setNotice(`IT clearance is blocked for ${employee.name}. Complete every access revocation item first, especially patient systems.`);
       return;
@@ -698,6 +801,20 @@ export default function App() {
             Signed by
             <input value={operator} onChange={(e) => setOperator(e.target.value)} placeholder="Your name" />
           </label>
+          <label className="operator-field">
+            Your role
+            <select value={operatorRole} onChange={(e) => setOperatorRole(e.target.value as OperatorRole)} disabled={!!cloudUser}>
+              <option value="hr">HR</option>
+              <option value="manager">Manager</option>
+              <option value="it">IT</option>
+              <option value="admin">Admin</option>
+              <option value="finance">Finance</option>
+              <option value="handover">Handover</option>
+            </select>
+          </label>
+          <button type="button" className="pill pill-outline" onClick={() => void generateReminders()}>
+            Queue reminders
+          </button>
           <label className="pill pill-outline file-pill">
             Import CSV
             <input
@@ -719,6 +836,38 @@ export default function App() {
           </button>
           <span className="muted">Clearance sign-offs are signed with this name and timestamped in each record audit trail.</span>
         </section>
+
+        {outbox.length > 0 && (
+          <section className="card actions-card" aria-label="Notification outbox">
+            <div className="section-head">
+              <div>
+                <p className="eyebrow eyebrow-green">Notification outbox</p>
+                <h2>Reminders ready to send</h2>
+              </div>
+              <span className="count-badge">{outbox.filter((item) => item.status === 'queued').length} queued</span>
+            </div>
+            <ol className="action-list">
+              {outbox.slice(0, 8).map((item) => (
+                <li key={item.id} className="action severity-normal">
+                  <span className="action-owner">{item.status}</span>
+                  <div>
+                    <strong>{item.subject}</strong>
+                    <p>{item.body}</p>
+                  </div>
+                  {item.status === 'queued' && (
+                    <button
+                      type="button"
+                      className="pill pill-small"
+                      onClick={() => setOutbox((prev) => prev.map((row) => (row.id === item.id ? { ...row, status: 'sent' } : row)))}
+                    >
+                      Mark sent
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
 
         <div className="layout">
           <section className="card form-card" id="employee-form" aria-label={editingId ? 'Edit employee' : 'Add employee'}>
