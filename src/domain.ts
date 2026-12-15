@@ -17,6 +17,16 @@ export interface Employee {
   grossPay?: number | null;
   deductions?: number | null;
   audit?: AuditEvent[];
+  exitInterview?: ExitInterview;
+  assetNotes?: string;
+}
+
+export interface ExitInterview {
+  reason: string;
+  rating: number;
+  wouldReturn: boolean;
+  comments: string;
+  completedAt: string;
 }
 
 export type AccessKey = 'email' | 'patientSystems' | 'messaging' | 'crm' | 'vpn';
@@ -319,4 +329,86 @@ export function clearanceGuard(employee: Employee, key: ClearanceKey): string | 
     return 'Confirm every asset return before Admin sign-off.';
   }
   return null;
+}
+
+
+export function exitInterviewComplete(employee: Employee): boolean {
+  const interview = employee.exitInterview;
+  return !!interview && interview.reason.trim().length > 0 && interview.rating >= 1 && interview.rating <= 5;
+}
+
+export function offboardingAnalytics(employees: Employee[], today = new Date().toISOString().slice(0, 10)) {
+  const total = employees.length;
+  const closed = employees.filter((employee) => getStatus(employee) === 'Closed').length;
+  const overdueEmployees = employees.filter((employee) => isOverdue(employee, today));
+  const ageing = { current: 0, oneToThreeDays: 0, fourToSevenDays: 0, overSevenDays: 0 };
+  const todayMs = Date.parse(`${today}T00:00:00Z`);
+  for (const employee of employees) {
+    if (getStatus(employee) === 'Closed') continue;
+    const lastMs = Date.parse(`${employee.lastWorkingDay}T00:00:00Z`);
+    if (!isOverdue(employee, today) || !Number.isFinite(lastMs) || lastMs >= todayMs) {
+      ageing.current += 1;
+      continue;
+    }
+    const days = Math.round((todayMs - lastMs) / 86400000);
+    if (days <= 3) ageing.oneToThreeDays += 1;
+    else if (days <= 7) ageing.fourToSevenDays += 1;
+    else ageing.overSevenDays += 1;
+  }
+  const departments = new Map<string, Employee[]>();
+  for (const employee of employees) {
+    const list = departments.get(employee.department) ?? [];
+    list.push(employee);
+    departments.set(employee.department, list);
+  }
+  const byDepartment = [...departments.entries()]
+    .map(([department, list]) => {
+      const deptClosed = list.filter((employee) => getStatus(employee) === 'Closed').length;
+      return {
+        department,
+        total: list.length,
+        closed: deptClosed,
+        overdue: list.filter((employee) => isOverdue(employee, today)).length,
+        completionRate: list.length ? Math.round((deptClosed / list.length) * 100) : 0,
+      };
+    })
+    .sort((a, b) => b.overdue - a.overdue || a.department.localeCompare(b.department));
+  const clearanceCompletion = CLEARANCES.map(({ key }) => {
+    const done = employees.filter((employee) => employee.clearances[key]).length;
+    return { key, done, total, rate: total ? Math.round((done / total) * 100) : 0 };
+  });
+  return {
+    total,
+    closed,
+    completionRate: total ? Math.round((closed / total) * 100) : 0,
+    overdue: overdueEmployees.length,
+    ageing,
+    byDepartment,
+    clearanceCompletion,
+  };
+}
+
+export interface ExitTask {
+  id: string;
+  employeeId: string;
+  title: string;
+  owner: string;
+  dueDate: string;
+  escalation: 'normal' | 'due-soon' | 'overdue' | 'escalated';
+}
+
+export function tasksForEmployee(employee: Employee, today = new Date().toISOString().slice(0, 10)): ExitTask[] {
+  if (getStatus(employee) === 'Closed') return [];
+  const todayMs = Date.parse(`${today}T00:00:00Z`);
+  const dueMs = Date.parse(`${employee.lastWorkingDay}T00:00:00Z`);
+  const days = Number.isFinite(dueMs) && Number.isFinite(todayMs) ? Math.round((todayMs - dueMs) / 86400000) : 0;
+  const escalation: ExitTask['escalation'] = days > 3 ? 'escalated' : days > 0 ? 'overdue' : days >= -2 ? 'due-soon' : 'normal';
+  return CLEARANCES.filter(({ key }) => !employee.clearances[key]).map(({ key, label }) => ({
+    id: `${employee.id}-${key}`,
+    employeeId: employee.id,
+    title: `${label} clearance for ${employee.name}`,
+    owner: key.toUpperCase(),
+    dueDate: employee.lastWorkingDay,
+    escalation,
+  }));
 }

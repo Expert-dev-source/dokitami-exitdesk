@@ -20,6 +20,9 @@ import {
   getStatus,
   isOverdue,
   netFinalPay,
+  offboardingAnalytics,
+  exitInterviewComplete,
+  tasksForEmployee,
   nextActions,
   payRun,
   type AccessKey,
@@ -186,6 +189,7 @@ export default function App() {
   const [operatorRole, setOperatorRole] = useState<OperatorRole>('hr');
   const [outbox, setOutbox] = useState<{ id: string; subject: string; body: string; status: string }[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [selfServiceId, setSelfServiceId] = useState('');
   const cardRefs = useRef(new Map<string, HTMLElement>());
 
   useEffect(() => {
@@ -258,6 +262,9 @@ export default function App() {
         .order('created_at', { ascending: false });
       const loaded = (rows as EmployeeRow[]).map((row) => {
         const employee = normalise(rowToEmployee(row));
+        const rawRow = row as EmployeeRow & { exit_interview?: Employee['exitInterview']; asset_notes?: string };
+        if (rawRow.exit_interview) employee.exitInterview = rawRow.exit_interview;
+        if (rawRow.asset_notes) employee.assetNotes = rawRow.asset_notes;
         const pay = (payRows ?? []).find(
           (payRow: { employee_id: string }) => payRow.employee_id === row.id,
         ) as
@@ -296,6 +303,8 @@ export default function App() {
             deductions: null,
             final_pay: null,
             pay_date: null,
+            exit_interview: employee.exitInterview ?? null,
+            asset_notes: employee.assetNotes ?? '',
           })),
           { onConflict: 'id,owner_id' },
         );
@@ -405,6 +414,7 @@ export default function App() {
 
   const totals = useMemo(() => dashboardTotals(employees), [employees]);
   const actions = useMemo(() => nextActions(employees), [employees]);
+  const analytics = useMemo(() => offboardingAnalytics(employees), [employees]);
   const bottlenecks = useMemo(() => bottleneck(employees), [employees]);
   const payGroups = useMemo(() => payRun(employees), [employees]);
   const deptRisk = useMemo(() => departmentRisk(employees), [employees]);
@@ -729,6 +739,77 @@ export default function App() {
             </ol>
           )}
           {actions.length > 8 && <p className="muted">Showing the first 8 of {actions.length} actions.</p>}
+        </section>
+
+        <section className="card actions-card" aria-label="Employee self-service exit view">
+          <div className="section-head">
+            <div>
+              <p className="eyebrow eyebrow-green">Self-service</p>
+              <h2>My exit view</h2>
+            </div>
+            <select value={selfServiceId} onChange={(event) => setSelfServiceId(event.target.value)} aria-label="Choose employee for self-service view">
+              <option value="">Choose employee</option>
+              {employees.map((employee) => (
+                <option key={employee.id} value={employee.id}>{employee.name}</option>
+              ))}
+            </select>
+          </div>
+          {(() => {
+            const person = employees.find((employee) => employee.id === selfServiceId);
+            if (!person) return <p className="muted">Choose an employee to see only their exit tasks, assets and final pay status.</p>;
+            const personTasks = tasksForEmployee(person);
+            return (
+              <div>
+                <p><strong>{person.name}</strong> · {person.department} · {getStatus(person)} · Last day {person.lastWorkingDay}</p>
+                <ul className="ops-list">
+                  {personTasks.length === 0 && <li><span>Open tasks</span><strong>None</strong></li>}
+                  {personTasks.map((task) => (
+                    <li key={task.id}><span>{task.title}</span><strong>{task.owner} · due {task.dueDate} · {task.escalation}</strong></li>
+                  ))}
+                  <li><span>Assets</span><strong>{person.assetNotes || 'No serials recorded yet'}</strong></li>
+                  <li><span>Exit interview</span><strong>{exitInterviewComplete(person) ? 'Complete' : 'Pending'}</strong></li>
+                  <li><span>Final pay</span><strong>{operatorRole === 'hr' || operatorRole === 'finance' ? (person.finalPay === null ? 'Not entered' : `${formatNGN(person.finalPay)} · ${person.payDate || 'no pay date'}`) : 'Visible to HR and Finance only'}</strong></li>
+                </ul>
+              </div>
+            );
+          })()}
+        </section>
+
+        <section className="card actions-card" aria-label="Offboarding analytics">
+          <div className="section-head">
+            <div>
+              <p className="eyebrow eyebrow-green">Analytics</p>
+              <h2>Exit completion and ageing</h2>
+            </div>
+            <span className="count-badge">{analytics.completionRate}% closed</span>
+          </div>
+          <div className="ops-grid">
+            <div className="ops-panel">
+              <h3>Overdue ageing</h3>
+              <ul className="ops-list">
+                <li><span>Not overdue</span><strong>{analytics.ageing.current}</strong></li>
+                <li><span>1 to 3 days</span><strong>{analytics.ageing.oneToThreeDays}</strong></li>
+                <li><span>4 to 7 days</span><strong>{analytics.ageing.fourToSevenDays}</strong></li>
+                <li><span>Over 7 days</span><strong>{analytics.ageing.overSevenDays}</strong></li>
+              </ul>
+            </div>
+            <div className="ops-panel">
+              <h3>Clearance completion</h3>
+              <ul className="ops-list">
+                {analytics.clearanceCompletion.map((item) => (
+                  <li key={item.key}><span>{item.key.toUpperCase()}</span><strong>{item.done}/{item.total} · {item.rate}%</strong></li>
+                ))}
+              </ul>
+            </div>
+            <div className="ops-panel">
+              <h3>Department completion</h3>
+              <ul className="ops-list">
+                {analytics.byDepartment.map((item) => (
+                  <li key={item.department}><span>{item.department}</span><strong>{item.completionRate}% · {item.overdue} overdue</strong></li>
+                ))}
+              </ul>
+            </div>
+          </div>
         </section>
 
         <section className="ops-grid" aria-label="Operations panels">
@@ -1227,6 +1308,49 @@ export default function App() {
                         Close unlocks at 6 of 6 clearances with final pay and pay date entered.
                       </small>
                     )}
+                  </div>
+
+                  <div className="checklist-box">
+                    <h4>Exit interview {exitInterviewComplete(employee) ? '· complete' : '· pending'}</h4>
+                    {operatorRole !== 'hr' && <p className="muted">Exit interview details are visible to HR only.</p>}
+                    {operatorRole === 'hr' && (<>
+                    <label>
+                      Reason for leaving
+                      <input
+                        value={employee.exitInterview?.reason ?? ''}
+                        disabled={locked}
+                        onChange={(event) => update(employee.id, { exitInterview: { reason: event.target.value, rating: employee.exitInterview?.rating ?? 0, wouldReturn: employee.exitInterview?.wouldReturn ?? false, comments: employee.exitInterview?.comments ?? '', completedAt: new Date().toISOString() } })}
+                        placeholder="Career growth, relocation, pay..."
+                      />
+                    </label>
+                    <label>
+                      Experience rating (1 to 5)
+                      <input
+                        type="number" min="1" max="5"
+                        value={employee.exitInterview?.rating || ''}
+                        disabled={locked}
+                        onChange={(event) => update(employee.id, { exitInterview: { reason: employee.exitInterview?.reason ?? '', rating: Number(event.target.value), wouldReturn: employee.exitInterview?.wouldReturn ?? false, comments: employee.exitInterview?.comments ?? '', completedAt: new Date().toISOString() } })}
+                      />
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={employee.exitInterview?.wouldReturn ?? false}
+                        disabled={locked}
+                        onChange={(event) => update(employee.id, { exitInterview: { reason: employee.exitInterview?.reason ?? '', rating: employee.exitInterview?.rating ?? 0, wouldReturn: event.target.checked, comments: employee.exitInterview?.comments ?? '', completedAt: new Date().toISOString() } })}
+                      />
+                      Would return to Dokitami
+                    </label>
+                    <label>
+                      Asset serials and condition
+                      <input
+                        value={employee.assetNotes ?? ''}
+                        disabled={locked}
+                        onChange={(event) => update(employee.id, { assetNotes: event.target.value })}
+                        placeholder="Laptop serial, phone IMEI, condition..."
+                      />
+                    </label>
+                    </>)}
                   </div>
 
                   <details className="audit">

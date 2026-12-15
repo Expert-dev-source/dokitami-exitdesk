@@ -118,3 +118,5 @@ Dokitami navy and green, kept consistent across the app:
 ## Production layer
 
 Workspace membership with department roles, role-enforced clearance sign-off in the UI and database, final pay stored in a separate RLS table readable only by HR and Finance roles, server-generated audit events through a database function with no direct client insert, profile role escalation blocked by trigger, notification outbox for reminders, database guards for access, assets and Closed state, and GitHub Actions CI running tests and build on every push. Security review and pre-launch checklist: `docs/PRODUCTION_SECURITY.md`. Real employee data still requires invite-only account provisioning, backups, monitoring, retention rules and a privacy notice before launch.
+
+Analytics, exit interview with HR-only visibility, asset serials, employee self-service exit view and task escalation levels are included. Competitor gap review: `docs/COMPETITOR_GAP.md`.

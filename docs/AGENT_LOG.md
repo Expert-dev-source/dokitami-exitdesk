@@ -121,3 +121,14 @@ Agent 9, Production Security Review, session 7e573a01-e7e3-4740-bf71-afcf2e1be24
 Agent 10, Production QA, session c4ef6aa7-06d4-490a-9646-b37827f8e9ec: owned tests/roles.test.ts, 80 tests, full suite 197 of 197 passed.
 
 Orchestrator implemented profiles, workspaces, workspace members, notification outbox, workspace-scoped RLS, role-enforced sign-off in UI and database, clearance dependency guards, separate final pay table readable only by HR and Finance, profile role lock trigger, audit through security-definer RPC with direct insert revoked, audit surviving employee deletion, and GitHub Actions CI. Verified live with direct API calls: role escalation rejected, forged audit insert denied, audit RPC succeeded, anonymous pay and outbox denied, IT sign-off without complete access rejected.
+
+
+## Wave 5, competitor depth
+
+User direction at 12:32 WAT: make it better, competitors can build more, and keep the submission short because the reviewer does not need internal detail.
+
+Agent 11, Analytics QA, session 47fe84f3-0616-4cd8-8d50-5c6903e32206: owned tests/analytics.test.ts, 50 tests. Caught ageing bucketing a fully cleared record as overdue while overdue reported zero. Orchestrator fixed ageing to count only overdue records in overdue buckets. Full suite 247 of 247 passed.
+
+Agent 12, Competitor Gap Review, session d5b18a97-a382-4e68-9924-8225d00f2151: owned docs/COMPETITOR_GAP.md. Build-now items were task templates with owners and escalation, self-service exit view, asset register, access evidence and exit interview.
+
+Orchestrator built offboarding analytics, exit interview with HR-only detail visibility, asset serials and condition, employee self-service exit view with pay hidden from non-HR and non-Finance roles, and task escalation levels.

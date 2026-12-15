@@ -110,3 +110,9 @@ Wave 4, production layer after user direction to work like a real company employ
 - Agent 9, Production Security Review: docs/PRODUCTION_SECURITY.md threat model and must-fix list. Orchestrator implemented workspace membership, role lock, separate final pay RLS table, server-generated audit and database clearance guards in response.
 - Agent 10, Production QA: 80 role matrix and clearance guard tests. Full suite 197 of 197 passed.
 - Orchestrator verification: profile role escalation rejected, direct audit insert denied, audit RPC succeeded, HR final pay select returned 5, anonymous final pay denied, IT clearance without complete access rejected by database, outbox insert and select worked, anonymous outbox denied. RLS enabled on profiles, workspaces, members, employees, audit, final pay and outbox.
+
+
+Wave 5, competitor depth:
+
+- Agent 11, Analytics QA: 50 analytics and exit interview tests, caught ageing bucket conflict. Full suite 247 of 247 passed.
+- Agent 12, Competitor Gap Review: docs/COMPETITOR_GAP.md ranked gaps. Orchestrator built analytics, exit interview, asset serials, self-service exit view and task escalation from the build-now list.
