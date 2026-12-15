@@ -116,3 +116,9 @@ Wave 5, competitor depth:
 
 - Agent 11, Analytics QA: 50 analytics and exit interview tests, caught ageing bucket conflict. Full suite 247 of 247 passed.
 - Agent 12, Competitor Gap Review: docs/COMPETITOR_GAP.md ranked gaps. Orchestrator built analytics, exit interview, asset serials, self-service exit view and task escalation from the build-now list.
+
+
+Wave 6, polish only, no new features:
+
+- Agent 13, UX Polish: CSS spacing, touch targets, focus, reduced motion, print and small-screen fixes. Previously unstyled ops panels and checklist boxes fixed.
+- Agent 14, Performance and Quality Review: docs/POLISH_REVIEW.md ranked findings. Orchestrator fixed dirty-record cloud sync, lazy Supabase loading for demo users, reset and clear guards while signed in, debounced local storage, role gates on access and asset evidence, pay visibility, reminder dedupe and analytics date.

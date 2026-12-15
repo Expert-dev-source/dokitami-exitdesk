@@ -132,3 +132,14 @@ Agent 11, Analytics QA, session 47fe84f3-0616-4cd8-8d50-5c6903e32206: owned test
 Agent 12, Competitor Gap Review, session d5b18a97-a382-4e68-9924-8225d00f2151: owned docs/COMPETITOR_GAP.md. Build-now items were task templates with owners and escalation, self-service exit view, asset register, access evidence and exit interview.
 
 Orchestrator built offboarding analytics, exit interview with HR-only detail visibility, asset serials and condition, employee self-service exit view with pay hidden from non-HR and non-Finance roles, and task escalation levels.
+
+
+## Wave 6, polish only
+
+User direction at 12:36 WAT: no more features, make existing features better, nothing that slows the site.
+
+Agent 13, UX Polish, session 4363544e-3551-4bdc-9e4d-7a150e392168: owned src/styles.css. Fixed unstyled ops panels and checklist boxes, touch targets, focus states, reduced motion, print and small-screen wrapping.
+
+Agent 14, Performance and Quality Review, session 56c76822-273d-4963-bf21-6a91910e6e6d: owned docs/POLISH_REVIEW.md. Top findings were full cloud re-upload per edit, Supabase chunk loading for demo users, reset and clear fighting cloud sync, per-keystroke storage writes and missing role gates.
+
+Orchestrator fixed changed-record-only cloud sync with audit event tracking, Supabase loading only with a stored session or sign-in, signed-in reset and clear guards, debounced search and local storage, role gates on access and asset evidence, final pay visibility in cards, reminder dedupe, cloud Mark sent persistence, asset serials for Admin, immutable asset caching and security headers.

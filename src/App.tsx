@@ -174,6 +174,7 @@ export default function App() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | ExitStatus>('All');
   const [departmentFilter, setDepartmentFilter] = useState('All');
   const [notice, setNotice] = useState('');
@@ -191,6 +192,8 @@ export default function App() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [selfServiceId, setSelfServiceId] = useState('');
   const cardRefs = useRef(new Map<string, HTMLElement>());
+  const syncedRef = useRef(new Map<string, string>());
+  const auditSyncedRef = useRef(new Set<string>());
 
   useEffect(() => {
     window.localStorage.setItem(OPERATOR_KEY, operator);
@@ -198,6 +201,8 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const hasStoredSession = Object.keys(window.localStorage).some((key) => key.includes('auth-token'));
+    if (!hasStoredSession) return;
     void (async () => {
       const { supabase } = await import('./supabaseClient');
       const client = supabase();
@@ -295,8 +300,15 @@ export default function App() {
         const client = supabase();
         if (!client) return;
         setSyncStatus('Syncing to cloud');
+        const changed = employees.filter(
+          (employee) => syncedRef.current.get(employee.id) !== JSON.stringify(employee),
+        );
+        if (changed.length === 0) {
+          setSyncStatus('Cloud saved');
+          return;
+        }
         const { error } = await client.from('exitdesk_employees').upsert(
-          employees.map((employee) => ({
+          changed.map((employee) => ({
             ...employeeToRow(employee, cloudUser.id),
             workspace_id: workspaceId,
             gross_pay: null,
@@ -314,7 +326,7 @@ export default function App() {
         }
         if (operatorRole === 'hr' || operatorRole === 'finance') {
           const { error: payError } = await client.from('exitdesk_final_pay').upsert(
-            employees.map((employee) => ({
+            changed.map((employee) => ({
               employee_id: employee.id,
               owner_id: cloudUser.id,
               workspace_id: workspaceId,
@@ -330,8 +342,9 @@ export default function App() {
             return;
           }
         }
-        for (const employee of employees) {
+        for (const employee of changed) {
           for (const event of employee.audit ?? []) {
+            if (auditSyncedRef.current.has(event.id)) continue;
             const row = auditToRow(event, employee.id, cloudUser.id);
             const { error: auditError } = await client.rpc('exitdesk_log_audit', {
               p_id: row.id,
@@ -344,8 +357,10 @@ export default function App() {
               setSyncStatus(`Audit sync failed: ${auditError.message}`);
               return;
             }
+            auditSyncedRef.current.add(event.id);
           }
         }
+        changed.forEach((employee) => syncedRef.current.set(employee.id, JSON.stringify(employee)));
         setSyncStatus('Cloud saved');
       })();
     }, 800);
@@ -361,7 +376,10 @@ export default function App() {
       employeeId: action.employeeId,
       recipientRole: action.owner,
     }));
-    setOutbox((prev) => [...queued, ...prev]);
+    setOutbox((prev) => {
+      const existing = new Set(prev.filter((item) => item.status === 'queued').map((item) => item.subject));
+      return [...queued.filter((item) => !existing.has(item.subject)), ...prev];
+    });
     if (cloudUser) {
       const { supabase } = await import('./supabaseClient');
       const client = supabase();
@@ -414,7 +432,7 @@ export default function App() {
 
   const totals = useMemo(() => dashboardTotals(employees), [employees]);
   const actions = useMemo(() => nextActions(employees), [employees]);
-  const analytics = useMemo(() => offboardingAnalytics(employees), [employees]);
+  const analytics = useMemo(() => offboardingAnalytics(employees, new Date().toLocaleDateString('en-CA')), [employees]);
   const bottlenecks = useMemo(() => bottleneck(employees), [employees]);
   const payGroups = useMemo(() => payRun(employees), [employees]);
   const deptRisk = useMemo(() => departmentRisk(employees), [employees]);
@@ -585,6 +603,10 @@ export default function App() {
 
   function toggleAccess(employee: Employee, key: AccessKey) {
     if (getStatus(employee) === 'Closed') return;
+    if (!canSignClearance(operatorRole, 'it')) {
+      setNotice('Only IT or HR can change access revocation evidence.');
+      return;
+    }
     const next = { ...(employee.accessChecklist ?? emptyAccessChecklist()), [key]: !employee.accessChecklist?.[key] };
     const label = ACCESS_ITEMS.find((item) => item.key === key)?.label ?? key;
     const patch: Partial<Employee> = { accessChecklist: next };
@@ -594,6 +616,10 @@ export default function App() {
 
   function toggleAsset(employee: Employee, key: AssetKey) {
     if (getStatus(employee) === 'Closed') return;
+    if (!canSignClearance(operatorRole, 'admin')) {
+      setNotice('Only Admin or HR can change asset return evidence.');
+      return;
+    }
     const next = { ...(employee.assetChecklist ?? emptyAssetChecklist()), [key]: !employee.assetChecklist?.[key] };
     const label = ASSET_ITEMS.find((item) => item.key === key)?.label ?? key;
     const patch: Partial<Employee> = { assetChecklist: next };
@@ -611,6 +637,8 @@ export default function App() {
 
   function jumpTo(employee: Employee) {
     setSearch(employee.name);
+    setSearchInput(employee.name);
+    setRoleFilter('All');
     setStatusFilter('All');
     setDepartmentFilter('All');
     window.setTimeout(() => {
@@ -619,17 +647,25 @@ export default function App() {
   }
 
   function resetDemo() {
+    if (cloudUser) {
+      setNotice('Sign out before resetting demo data. Cloud workspace records are not touched.');
+      return;
+    }
     if (!window.confirm('Reset to the labelled demo records? Your current records in this browser will be replaced.')) return;
     setEmployees(demoEmployees());
     setEditingId(null);
     setForm(blankForm());
-    setSearch('');
+    setSearch(''); setSearchInput('');
     setStatusFilter('All');
     setDepartmentFilter('All');
     setNotice('Demo records restored.');
   }
 
   function clearWorkspace() {
+    if (cloudUser) {
+      setNotice('Sign out before clearing. Cloud workspace records are not deleted from here.');
+      return;
+    }
     if (!window.confirm('Clear every exit record from this browser? This cannot be undone.')) return;
     setEmployees([]);
     setEditingId(null);
@@ -939,7 +975,15 @@ export default function App() {
                     <button
                       type="button"
                       className="pill pill-small"
-                      onClick={() => setOutbox((prev) => prev.map((row) => (row.id === item.id ? { ...row, status: 'sent' } : row)))}
+                      onClick={() => {
+                        setOutbox((prev) => prev.map((row) => (row.id === item.id ? { ...row, status: 'sent' } : row)));
+                        if (cloudUser) {
+                          void import('./supabaseClient').then(async ({ supabase }) => {
+                            const client = supabase();
+                            if (client) await client.from('exitdesk_notification_outbox').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', item.id).eq('owner_id', cloudUser.id);
+                          });
+                        }
+                      }}
                     >
                       Mark sent
                     </button>
@@ -1021,8 +1065,8 @@ export default function App() {
               <label>
                 Search
                 <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Name, department or exit type"
                 />
               </label>
@@ -1081,7 +1125,7 @@ export default function App() {
                   type="button"
                   className="pill pill-outline"
                   onClick={() => {
-                    setSearch('');
+                    setSearch(''); setSearchInput('');
                     setStatusFilter('All');
                     setDepartmentFilter('All');
                   }}
@@ -1175,6 +1219,7 @@ export default function App() {
                     </fieldset>
                   </div>
 
+                  {(operatorRole === 'hr' || operatorRole === 'finance') ? (
                   <div className="pay-grid">
                     <label>
                       Gross final pay (NGN)
@@ -1217,8 +1262,11 @@ export default function App() {
                       <small>{employee.payDate ? `Pay date: ${employee.payDate}` : 'No pay date entered'}</small>
                     </div>
                   </div>
+                  ) : (
+                    <p className="muted">Final pay details are visible to HR and Finance only.</p>
+                  )}
                   <p className="pay-note">{FINAL_PAY_NOTE}</p>
-                  {employee.finalPay !== null && employee.finalPay > 0 && !employee.clearances.finance && (
+                  {(operatorRole === 'hr' || operatorRole === 'finance') && employee.finalPay !== null && employee.finalPay > 0 && !employee.clearances.finance && (
                     <p className="error" role="alert">
                       Final Pay Guard: {formatNGN(employee.finalPay)} is entered while Finance clearance is Pending. Do not release this pay yet.
                     </p>
@@ -1341,6 +1389,7 @@ export default function App() {
                       />
                       Would return to Dokitami
                     </label>
+                    </>)}
                     <label>
                       Asset serials and condition
                       <input
@@ -1350,7 +1399,6 @@ export default function App() {
                         placeholder="Laptop serial, phone IMEI, condition..."
                       />
                     </label>
-                    </>)}
                   </div>
 
                   <details className="audit">
