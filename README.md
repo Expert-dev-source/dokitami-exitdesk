@@ -13,7 +13,7 @@ ExitDesk helps HR see, for every departing employee, which clearances are still 
 5. **Dashboard**: total exits, fully cleared count, and total final pay.
 6. **Filters**: filter the list by status or by department.
 
-Bonus features are implemented: search, edit employee without wiping clearances, and an overdue flag. Exact status rules are in `docs/SPEC.md`. Wave 1 logic is covered by 95 automated tests in `tests/domain.test.ts`; wave 2 test results are recorded by the orchestrator after integration.
+Bonus features are implemented: search, edit employee without wiping clearances, and an overdue flag. Exact status rules are in `docs/SPEC.md`. Logic is covered by 117 automated tests across `tests/domain.test.ts` and `tests/upgrade.test.ts`.
 
 ## Operations layer
 
@@ -57,11 +57,30 @@ Then open the local URL Vite prints in the terminal.
 
 - React, Vite, and TypeScript.
 - Custom CSS, no heavy UI library, so first paint stays fast.
-- Browser `localStorage` for persistence.
+- Supabase Postgres and Auth for the signed-in cloud workspace, with row level security on every table.
+- Browser `localStorage` for the signed-out demo workspace.
 
-## Persistence
+## Backend and persistence
 
-Employee records, clearance states, sub-checklists, final pay figures, and audit entries are saved in the browser with `localStorage` and survive a page refresh on the same browser and device. There is no server database in this assessment build: clearing site data, switching browser, or switching device starts from an empty or demo state. Do not enter real salary or personal data.
+ExitDesk has two workspaces:
+
+- **Demo workspace, signed out:** labelled demo records and any changes stay in browser `localStorage` on that device. This keeps the assessment reviewable without an account. Do not enter real salary or personal data here.
+- **Cloud workspace, signed in:** employee records and audit events are stored in Supabase Postgres in isolated `exitdesk_` tables inside the existing portfolio Supabase project, approved by the candidate for this assessment build. Sign-in is required and there is no public sign-up in the app. A demo cloud account is used for assessment review; its credentials are not in this repository.
+
+### Tables and row level security
+
+Row level security is enabled on every ExitDesk table:
+
+| Table | Holds | Access rule |
+|---|---|---|
+| `exitdesk_employees` | Employee exit records: identity fields, six clearances, IT access and Admin asset checklists, gross pay, deductions, net final pay, pay date and closed state | A signed-in owner can read and write only rows where the row owner is that user. Other users cannot read, insert, update or delete those rows through the app API. |
+| `exitdesk_audit_events` | Signed clearance events, access and asset changes, close and reopen events with actor name and timestamp | Append-only for the owner: the owner can read and insert own audit events. There is no update policy and no delete policy, so audit history cannot be edited or removed through the app API. |
+
+Anonymous access has no matching policy on either table, so anonymous reads return zero rows. The closed-record lock is also enforced in the database by a trigger, not only in the UI: a Closed employee row cannot be changed until it is reopened through the allowed path.
+
+The schema, policies and trigger live in a migration under `supabase/migrations/`. The frontend is configured with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` only. The anon key is safe to expose only because row level security decides what each request may touch. No service role key belongs in the frontend, this repository, or any `VITE_` variable, because a service role key bypasses row level security.
+
+Backend verification, including live owner versus anonymous access checks, is recorded by the orchestrator after integration. This README describes the intended security model; it is not itself proof that a deployment was checked.
 
 ## Brand colours
 
@@ -77,18 +96,20 @@ Dokitami navy and green, kept consistent across the app:
 ## Honest limits
 
 - **Demo data**: any pre-loaded employees are clearly labelled demo records for assessment review, not real Dokitami staff.
-- **localStorage only**: data lives in one browser. There is no cloud sync, backup, or shared HR workspace, and clearing site data removes records and their audit trail.
-- **No accounts**: there is no sign-in. The operator name on a signed clearance is self-entered, not authenticated, and role queues are views of open work, not permissions. Anyone with the browser can sign a clearance, edit records, or clear storage, so the audit trail is an operational record, not tamper-proof evidence.
+- **Demo workspace is local**: signed-out data lives in one browser, and clearing site data removes those records and their audit trail. Cloud records belong to the signed-in account that owns them.
+- **Sign-in is not department authorisation**: the cloud workspace is sign-in only with no public sign-up, and row level security separates one account's records from another's. Inside one account, the operator name on a signed clearance is still self-entered, and role queues are views of open work, not permissions. Only IT signing IT and only Finance signing Finance are not yet enforced by account role.
 - **Reminders are copy-ready text**: ExitDesk prepares the message; sending it by email, chat, or any other channel is still a human step. Nothing is sent automatically.
 - **CSV import is local validation**: rows are checked in the browser against the template before import. There is no server-side deduplication against an HR system of record.
-- **Not production HR software**: before real use it would need authenticated accounts with department roles (only IT signs IT, only Finance signs Finance), a server database with row-level security and an append-only audit store, backups, monitoring, and a data-retention and privacy notice.
+- **Demo cloud account**: the seeded cloud account exists for assessment review with demo records, not real Dokitami staff data.
+- **Not production HR software yet**: real HR use needs invite-only accounts managed by an admin, department approver roles, password recovery and account lifecycle controls, backups, monitoring and alerting, audit retention rules, and a data-retention and privacy notice covering salary and access data.
 
 ## Project structure
 
 - `src/`: app source (Build agent, wave 2 upgrade integrated by the orchestrator).
 - `tests/`: automated checks (QA agent, wave 2 Upgrade QA).
 - `docs/SPEC.md`: product spec and status rules (Spec agent).
-- `docs/AGENT_MAP.md`: who did what across wave 1 and wave 2.
+- `supabase/migrations/`: ExitDesk tables, row level security policies and the closed-record lock trigger.
+- `docs/AGENT_MAP.md`: who did what across waves 1, 2 and 3.
 - `docs/POLISH.md`: UI polish verification checklist.
 - `docs/AGENT_LOG.md`: verbatim agent briefs, session IDs, returns and merge decisions.
 - `docs/QA_LOG.md`: QA browser checklist and ranked risks.

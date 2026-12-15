@@ -5,8 +5,8 @@ Four agents ran in parallel, each with one clear job and its own files. The orch
 Candidate: Obadasa Kayode Benjamin
 Date: 15 December 2026
 Started: 12:00 WAT
-Stack: React, Vite, TypeScript, custom CSS, localStorage
-AI tool: Muse, with four parallel subagents
+Stack: React, Vite, TypeScript, custom CSS, Supabase Postgres and Auth with row level security, localStorage demo workspace
+AI tool: Muse, with parallel subagents across three waves
 
 | Agent | Job | Files owned | What it returned |
 |---|---|---|---|
@@ -78,3 +78,28 @@ Wave 2 returns:
 - Agent 5, Upgrade QA: created tests/upgrade.test.ts with 59 tests. First real run found two CSV bugs: an all-empty-cells row was reported instead of skipped, and 2026-02-30 was accepted as a date. Orchestrator fixed both in src/csv.ts. Final run: 95 of 95 tests passed across both test files.
 - Agent 6, Upgrade Docs: updated README.md and this agent map, with honest limits: operator name is self-entered, role queues are views not permissions, audit trail is local and not tamper-proof, reminders are copy-ready and nothing sends automatically.
 - Orchestrator integration: signed audit trail, IT access and Admin asset gating, Final Pay Guard, pay run, bottleneck, department risk, CSV import and export, role queues, reminder copy, printable certificate, undo delete, duplicate warning. Comments stripped from source. Live deployment and GitHub repository verified before submission.
+
+
+## Wave 3: backend with row level security
+
+The candidate approved isolated ExitDesk tables in the existing portfolio Supabase project, with row level security on every table, so the tracker is not only a browser demo. The orchestrator is building the backend while two more agents work in parallel with disjoint files:
+
+- Tables: `exitdesk_employees` for exit records and `exitdesk_audit_events` for signed audit history, defined in a migration under `supabase/migrations/`.
+- Row level security enabled on both tables. Employees are readable and writable only by their owner. Audit events are append-only for the owner, with read and insert policies and no update or delete policy. Anonymous access returns zero rows.
+- Closed-record locking is enforced by a database trigger as well as in the UI.
+- The cloud workspace is sign-in only, with no public sign-up. The signed-out demo workspace remains for assessment review.
+- The frontend uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` only. No service role key is placed in the frontend or repository.
+
+| Agent | Job | Files owned | What it returned |
+|---|---|---|---|
+| Agent 7: Backend QA | Test the backend contracts: owner-only employee access, append-only audit events, anonymous zero-row access, closed-record database lock, and cloud versus demo workspace behaviour | `tests/` backend test files assigned by the orchestrator | Completed, see wave 3 returns below |
+| Agent 8: Backend Docs | Document the backend, row level security model, environment variables and honest limits, and record wave 3 in this agent map, without inventing live verification results | `README.md`, `docs/AGENT_MAP.md` | Completed, see wave 3 returns below |
+
+Wave 3 briefs, session IDs, returns, conflicts and live backend verification, including owner versus anonymous access checks, are recorded by the orchestrator in `docs/AGENT_LOG.md` once integration is complete. Honest limits remain: the operator name is self-entered, role queues are views not permissions, the demo cloud account is for assessment review, and real HR use needs invite-only accounts, department approver roles, backups and a privacy notice.
+
+
+Wave 3 returns:
+
+- Agent 7, Backend QA: 22 cloud mapping tests. Full suite 117 of 117 passed. Flagged audit timestamp backdating, actor spoofing, audit ownership and JSON shape risks. Orchestrator hardened the database: server-stamped audit timestamps and actor email, audit insert policy requiring an owned employee, and JSON shape check constraints.
+- Agent 8, Backend Docs: README and agent map backend sections with honest limits, no live claim before verification.
+- Orchestrator verification: migration applied to the user-approved portfolio Supabase project. RLS enabled on both tables, 4 employee policies and 2 audit policies. Demo cloud account seeded with 5 employees and 5 audit events. Owner select returned 5, anonymous select was denied, audit update and delete affected 0 rows, and updating a Closed record was rejected by the database trigger.

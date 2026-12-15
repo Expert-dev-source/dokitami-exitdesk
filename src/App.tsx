@@ -28,6 +28,7 @@ import {
   type ExitStatus,
 } from './domain';
 import { CSV_TEMPLATE, parseEmployeeCsv, toCsv } from './csv';
+import { auditToRow, employeeToRow, rowToAudit, rowToEmployee, type EmployeeRow } from './cloud';
 
 const STORAGE_KEY = 'dokitami-exitdesk-v1';
 const OPERATOR_KEY = 'dokitami-exitdesk-operator';
@@ -174,11 +175,131 @@ export default function App() {
   const [roleFilter, setRoleFilter] = useState<'All' | ClearanceKey>('All');
   const [lastDeleted, setLastDeleted] = useState<Employee | null>(null);
   const [certificateId, setCertificateId] = useState<string | null>(null);
+  const [cloudUser, setCloudUser] = useState<{ id: string; email: string } | null>(null);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('Demo workspace');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
   const cardRefs = useRef(new Map<string, HTMLElement>());
 
   useEffect(() => {
     window.localStorage.setItem(OPERATOR_KEY, operator);
   }, [operator]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const { supabase } = await import('./supabaseClient');
+      const client = supabase();
+      if (!client) return;
+      const { data } = await client.auth.getSession();
+      if (!cancelled && data.session?.user) {
+        setCloudUser({ id: data.session.user.id, email: data.session.user.email ?? '' });
+      }
+      client.auth.onAuthStateChange((_event, session) => {
+        setCloudUser(session?.user ? { id: session.user.id, email: session.user.email ?? '' } : null);
+        if (!session?.user) {
+          setCloudReady(false);
+          setSyncStatus('Demo workspace');
+        }
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cloudUser || cloudReady) return;
+    void (async () => {
+      const { supabase } = await import('./supabaseClient');
+      const client = supabase();
+      if (!client) return;
+      setSyncStatus('Loading cloud workspace');
+      const { data: rows, error } = await client
+        .from('exitdesk_employees')
+        .select('*')
+        .order('last_working_day', { ascending: true });
+      if (error) {
+        setSyncStatus(`Cloud load failed: ${error.message}`);
+        return;
+      }
+      if (!rows || rows.length === 0) {
+        setCloudReady(true);
+        setSyncStatus('Cloud workspace ready, seeding demo records');
+        return;
+      }
+      const { data: auditRows } = await client
+        .from('exitdesk_audit_events')
+        .select('*')
+        .order('created_at', { ascending: false });
+      const loaded = (rows as EmployeeRow[]).map((row) => {
+        const employee = normalise(rowToEmployee(row));
+        employee.audit = (auditRows ?? [])
+          .filter((event: { employee_id: string }) => event.employee_id === row.id)
+          .map(rowToAudit);
+        return employee;
+      });
+      setEmployees(loaded);
+      setCloudReady(true);
+      setSyncStatus('Cloud saved');
+    })();
+  }, [cloudUser, cloudReady]);
+
+  useEffect(() => {
+    if (!cloudUser || !cloudReady) return;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const { supabase } = await import('./supabaseClient');
+        const client = supabase();
+        if (!client) return;
+        setSyncStatus('Syncing to cloud');
+        const { error } = await client
+          .from('exitdesk_employees')
+          .upsert(employees.map((employee) => employeeToRow(employee, cloudUser.id)), {
+            onConflict: 'id,owner_id',
+          });
+        if (error) {
+          setSyncStatus(`Cloud sync failed: ${error.message}`);
+          return;
+        }
+        const auditRows = employees.flatMap((employee) =>
+          (employee.audit ?? []).map((event) => auditToRow(event, employee.id, cloudUser.id)),
+        );
+        if (auditRows.length > 0) {
+          const { error: auditError } = await client
+            .from('exitdesk_audit_events')
+            .upsert(auditRows, { onConflict: 'id,owner_id', ignoreDuplicates: true });
+          if (auditError) {
+            setSyncStatus(`Audit sync failed: ${auditError.message}`);
+            return;
+          }
+        }
+        setSyncStatus('Cloud saved');
+      })();
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [employees, cloudUser, cloudReady]);
+
+  async function signIn(event: React.FormEvent) {
+    event.preventDefault();
+    const { supabase } = await import('./supabaseClient');
+    const client = supabase();
+    if (!client) return setNotice('Cloud workspace is not configured in this build.');
+    const { error } = await client.auth.signInWithPassword({ email: authEmail.trim(), password: authPassword });
+    if (error) setNotice(`Sign in failed: ${error.message}`);
+    else {
+      setAuthPassword('');
+      setNotice('Signed in. Loading your cloud workspace.');
+    }
+  }
+
+  async function signOut() {
+    const { supabase } = await import('./supabaseClient');
+    await supabase()?.auth.signOut();
+    setEmployees(demoEmployees().map(normalise));
+    setNotice('Signed out. Demo workspace restored.');
+  }
 
   useEffect(() => {
     try {
@@ -544,6 +665,35 @@ export default function App() {
         </section>
 
         <section className="card toolbar" aria-label="Workspace tools">
+          <div className="auth-box">
+            <strong>{syncStatus}</strong>
+            {cloudUser ? (
+              <>
+                <span className="muted">{cloudUser.email}</span>
+                <button type="button" className="pill pill-outline" onClick={() => void signOut()}>
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <form className="auth-form" onSubmit={signIn}>
+                <input
+                  type="email"
+                  required
+                  placeholder="Cloud workspace email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                />
+                <input
+                  type="password"
+                  required
+                  placeholder="Password"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                />
+                <button type="submit" className="pill pill-primary">Sign in</button>
+              </form>
+            )}
+          </div>
           <label className="operator-field">
             Signed by
             <input value={operator} onChange={(e) => setOperator(e.target.value)} placeholder="Your name" />
@@ -894,6 +1044,15 @@ export default function App() {
                         if (window.confirm(`Delete the exit record for ${employee.name}?`)) {
                           setLastDeleted(employee);
                           setEmployees((prev) => prev.filter((e) => e.id !== employee.id));
+                          if (cloudUser) {
+                            void import('./supabaseClient').then(async ({ supabase }) => {
+                              await supabase()
+                                ?.from('exitdesk_employees')
+                                .delete()
+                                .eq('id', employee.id)
+                                .eq('owner_id', cloudUser.id);
+                            });
+                          }
                           if (editingId === employee.id) setEditingId(null);
                           setNotice(`Deleted ${employee.name}.`);
                         }
