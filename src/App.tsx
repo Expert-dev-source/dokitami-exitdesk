@@ -200,6 +200,11 @@ export default function App() {
   }, [operator]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchInput), 150);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
     let cancelled = false;
     const hasStoredSession = Object.keys(window.localStorage).some((key) => key.includes('auth-token'));
     if (!hasStoredSession) return;

@@ -317,3 +317,7 @@ input:focus-visible, select:focus-visible { outline: none; }
   .certificate ul { padding-left: 20px; }
   .certificate p, .certificate li { overflow-wrap: anywhere; }
 }
+
+
+input, select, textarea { min-width: 0; max-width: 100%; box-sizing: border-box; }
+label { min-width: 0; }
